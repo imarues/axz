@@ -56,16 +56,27 @@ export default async function handler(req, res) {
     await tg('sendMessage',{chat_id:chatId,text:'🔍 جاري تحميل وفحص الملف...'});
     const data = await download(url);
     if (!isZipMagic(data)) throw new Error('الرابط لا يبدو ملف IPA/ZIP صالح.');
-    // فك ضغط ملفات .dylib فقط (تجاهل الصور/الـ assets الأخرى لتوفير الذاكرة والوقت)
+    const foundNames = [];
     const files = unzipSync(data, {
-      filter(file) { return /\.dylib$/i.test(file.name); }
+      filter(file) {
+        const isDylib = /\.dylib$/i.test(file.name);
+        if (isDylib) foundNames.push(file.name);
+        return isDylib;
+      }
     });
     const dylibs = Object.entries(files);
     if (!dylibs.length) {
       await tg('sendMessage',{chat_id:chatId,text:'❌ لم يتم العثور على أي ملف .dylib داخل التطبيق.'});
       return res.status(200).json({ok:true});
     }
-    await tg('sendMessage',{chat_id:chatId,text:`✅ تم العثور على ${dylibs.length} ملف Dylib. جاري الإرسال...`});
+    if (foundNames.length !== dylibs.length) {
+      // بعض الأسماء المطابقة للفلتر لم تُفك (غالباً حجم صفر أو رابط رمزي داخل الـ ZIP)
+      const missing = foundNames.filter(n => !files[n] || files[n].length === 0);
+      if (missing.length) {
+        await tg('sendMessage',{chat_id:chatId,text:`⚠️ تنبيه: ${missing.length} من أصل ${foundNames.length} ملف dylib حجمها صفر أو تعذر فكها (قد تكون symlinks):\n${missing.slice(0,15).join('\n')}`});
+      }
+    }
+    await tg('sendMessage',{chat_id:chatId,text:`✅ تم العثور على ${dylibs.length} ملف Dylib (من إجمالي ${foundNames.length} تطابق بالاسم). جاري الإرسال...`});
     for (const [name, bytes] of dylibs) {
       const blob = new Blob([bytes], {type:'application/octet-stream'});
       const form = new FormData();
